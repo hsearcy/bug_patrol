@@ -1,0 +1,6 @@
+.env
+projects.conf
+.state/
+.lock
+logs/
+worktrees/

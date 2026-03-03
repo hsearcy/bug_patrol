@@ -1,0 +1,10 @@
+# Bug Patrol - Project Configuration
+#
+# Format: bugsnag_project_id|/path/to/repo|base_branch
+#
+# Copy this to projects.conf and edit it:
+#   cp projects.conf.example projects.conf
+#
+# Examples:
+# abc123def456|/home/user/git/my-rails-app|develop
+# 789ghi012jkl|/home/user/git/my-other-app|main
