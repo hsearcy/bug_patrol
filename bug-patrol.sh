@@ -15,7 +15,7 @@ LOG_DIR="$SCRIPT_DIR/logs"
 LOCK_FILE="$SCRIPT_DIR/.lock"
 PROJECTS_FILE="$SCRIPT_DIR/projects.conf"
 LOG_FILE="$LOG_DIR/patrol-$(date +%Y-%m-%d).log"
-MAX_ERRORS_PER_PROJECT=2
+MAX_ERRORS_PER_PROJECT="${MAX_ERRORS_PER_PROJECT:-2}"
 BUGSNAG_API="https://api.bugsnag.com"
 DRY_RUN=false
 

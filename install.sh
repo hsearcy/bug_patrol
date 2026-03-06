@@ -75,17 +75,46 @@ fi
 
 chmod +x "$SCRIPT_DIR/bug-patrol.sh"
 
+# --- Load schedule config ---
+
+if [ -f "$SCRIPT_DIR/.env" ]; then
+  set -a
+  source "$SCRIPT_DIR/.env"
+  set +a
+fi
+
+SCHEDULE_MINUTES="${SCHEDULE_MINUTES:-120}"
+SCHEDULE_SECONDS=$((SCHEDULE_MINUTES * 60))
+
+# Build cron expression from minutes
+if [ "$SCHEDULE_MINUTES" -lt 60 ]; then
+  CRON_EXPR="*/$SCHEDULE_MINUTES * * * *"
+elif [ "$((SCHEDULE_MINUTES % 60))" -eq 0 ]; then
+  CRON_EXPR="0 */$((SCHEDULE_MINUTES / 60)) * * *"
+else
+  CRON_EXPR="*/$SCHEDULE_MINUTES * * * *"
+fi
+
+# Build systemd interval
+if [ "$((SCHEDULE_MINUTES % 60))" -eq 0 ] && [ "$SCHEDULE_MINUTES" -ge 60 ]; then
+  SYSTEMD_INTERVAL="$((SCHEDULE_MINUTES / 60))h"
+else
+  SYSTEMD_INTERVAL="${SCHEDULE_MINUTES}min"
+fi
+
+echo "Schedule: every $SCHEDULE_MINUTES minutes"
+
 # --- Install scheduler ---
 
 install_cron() {
-  local cron_cmd="0 */2 * * * $SCRIPT_DIR/bug-patrol.sh >> $SCRIPT_DIR/logs/cron.log 2>&1"
+  local cron_cmd="$CRON_EXPR $SCRIPT_DIR/bug-patrol.sh >> $SCRIPT_DIR/logs/cron.log 2>&1"
   local cron_marker="# bug-patrol"
 
   if crontab -l 2>/dev/null | grep -qF "$cron_marker"; then
     echo "Cron job already installed."
   else
     (crontab -l 2>/dev/null || true; echo "$cron_cmd $cron_marker") | crontab -
-    echo "Cron job installed (every 2 hours)."
+    echo "Cron job installed (every $SCHEDULE_MINUTES minutes)."
   fi
 }
 
@@ -107,11 +136,11 @@ EOF
 
   cat > "$user_dir/bug-patrol.timer" <<EOF
 [Unit]
-Description=Run Bug Patrol every 2 hours
+Description=Run Bug Patrol every $SCHEDULE_MINUTES minutes
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=2h
+OnUnitActiveSec=$SYSTEMD_INTERVAL
 
 [Install]
 WantedBy=timers.target
@@ -119,7 +148,7 @@ EOF
 
   systemctl --user daemon-reload
   systemctl --user enable --now bug-patrol.timer
-  echo "Systemd timer installed and started (every 2 hours)."
+  echo "Systemd timer installed and started (every $SCHEDULE_MINUTES minutes)."
   echo "  Check status: systemctl --user status bug-patrol.timer"
   echo "  View logs:    journalctl --user -u bug-patrol.service"
 }
@@ -143,7 +172,7 @@ install_launchd() {
     <key>WorkingDirectory</key>
     <string>$SCRIPT_DIR</string>
     <key>StartInterval</key>
-    <integer>7200</integer>
+    <integer>$SCHEDULE_SECONDS</integer>
     <key>StandardOutPath</key>
     <string>$SCRIPT_DIR/logs/launchd.log</string>
     <key>StandardErrorPath</key>
@@ -154,7 +183,7 @@ EOF
 
   launchctl unload "$plist_file" 2>/dev/null || true
   launchctl load "$plist_file"
-  echo "LaunchAgent installed and loaded (every 2 hours)."
+  echo "LaunchAgent installed and loaded (every $SCHEDULE_MINUTES minutes)."
   echo "  Check status: launchctl list | grep bugpatrol"
   echo "  View logs:    cat $SCRIPT_DIR/logs/launchd.log"
 }

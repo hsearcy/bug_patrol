@@ -7,7 +7,7 @@ You review and merge. That's it.
 ## How It Works
 
 ```
-scheduler (every 30 min)
+scheduler (every 2 hours by default, configurable)
   → bug-patrol.sh
     → polls Bugsnag API for recent open errors
     → skips already-seen errors
@@ -87,14 +87,10 @@ Find your Bugsnag project ID via the API or under Project Settings → General.
 | Setting | Location | Description |
 |---------|----------|-------------|
 | `BUGSNAG_API_TOKEN` | `.env` | Your Bugsnag personal auth token |
+| `GH_TOKEN` | `.env` | GitHub token for creating PRs |
+| `SCHEDULE_MINUTES` | `.env` | How often to run, in minutes (default: `120`) |
+| `MAX_ERRORS_PER_PROJECT` | `.env` | Max errors to process per project per run |
 | `projects.conf` | `projects.conf` | One line per project: `project_id\|repo_path\|base_branch` |
-
-### Tuning
-
-Edit the top of `bug-patrol.sh` to adjust:
-
-- `MAX_ERRORS_PER_PROJECT` - Max errors to process per project per run (default: 2)
-- Scheduler frequency - defaults to every 30 minutes
 
 ## Logs
 
