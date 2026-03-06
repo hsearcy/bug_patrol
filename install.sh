@@ -78,14 +78,14 @@ chmod +x "$SCRIPT_DIR/bug-patrol.sh"
 # --- Install scheduler ---
 
 install_cron() {
-  local cron_cmd="*/30 * * * * $SCRIPT_DIR/bug-patrol.sh >> $SCRIPT_DIR/logs/cron.log 2>&1"
+  local cron_cmd="0 */2 * * * $SCRIPT_DIR/bug-patrol.sh >> $SCRIPT_DIR/logs/cron.log 2>&1"
   local cron_marker="# bug-patrol"
 
   if crontab -l 2>/dev/null | grep -qF "$cron_marker"; then
     echo "Cron job already installed."
   else
     (crontab -l 2>/dev/null || true; echo "$cron_cmd $cron_marker") | crontab -
-    echo "Cron job installed (every 30 minutes)."
+    echo "Cron job installed (every 2 hours)."
   fi
 }
 
@@ -100,17 +100,18 @@ Description=Bug Patrol - Automated Bugsnag error fixer
 [Service]
 Type=oneshot
 Environment="PATH=$PATH"
+Environment="HOME=$HOME"
 ExecStart=$SCRIPT_DIR/bug-patrol.sh
 WorkingDirectory=$SCRIPT_DIR
 EOF
 
   cat > "$user_dir/bug-patrol.timer" <<EOF
 [Unit]
-Description=Run Bug Patrol every 30 minutes
+Description=Run Bug Patrol every 2 hours
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=30min
+OnUnitActiveSec=2h
 
 [Install]
 WantedBy=timers.target
@@ -118,7 +119,7 @@ EOF
 
   systemctl --user daemon-reload
   systemctl --user enable --now bug-patrol.timer
-  echo "Systemd timer installed and started (every 30 minutes)."
+  echo "Systemd timer installed and started (every 2 hours)."
   echo "  Check status: systemctl --user status bug-patrol.timer"
   echo "  View logs:    journalctl --user -u bug-patrol.service"
 }
@@ -142,7 +143,7 @@ install_launchd() {
     <key>WorkingDirectory</key>
     <string>$SCRIPT_DIR</string>
     <key>StartInterval</key>
-    <integer>1800</integer>
+    <integer>7200</integer>
     <key>StandardOutPath</key>
     <string>$SCRIPT_DIR/logs/launchd.log</string>
     <key>StandardErrorPath</key>
@@ -153,7 +154,7 @@ EOF
 
   launchctl unload "$plist_file" 2>/dev/null || true
   launchctl load "$plist_file"
-  echo "LaunchAgent installed and loaded (every 30 minutes)."
+  echo "LaunchAgent installed and loaded (every 2 hours)."
   echo "  Check status: launchctl list | grep bugpatrol"
   echo "  View logs:    cat $SCRIPT_DIR/logs/launchd.log"
 }

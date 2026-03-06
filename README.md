@@ -48,15 +48,17 @@ The installer will:
 
 ### Configure
 
-1. **Set your Bugsnag personal auth token** in `.env`:
+1. **Set your tokens** in `.env`:
 
 ```
 BUGSNAG_API_TOKEN=your-token-here
+GH_TOKEN=your-github-token-here
 ```
 
-Generate one at https://app.bugsnag.com/settings/my-account → Personal auth tokens.
+- **Bugsnag token**: Generate at https://app.bugsnag.com/settings/my-account → Personal auth tokens. Must be a **personal auth token**, not a project notifier API key.
+- **GitHub token**: Needed for `gh pr create`. Get your current token with `echo $GH_TOKEN`, or create one at https://github.com/settings/tokens with `repo` scope.
 
-> Note: This must be a **personal auth token**, not a project notifier API key.
+> Note: The scheduler (systemd/launchd/cron) doesn't inherit your shell environment, so tokens must be in `.env`.
 
 2. **Add your projects** to `projects.conf`:
 

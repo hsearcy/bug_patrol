@@ -143,7 +143,7 @@ while IFS='|' read -r project_id repo_path base_branch; do
   total_errors=$(echo "$errors_json" | jq -r 'length' 2>/dev/null || echo "0")
   log "  Fetched $total_errors errors from Bugsnag."
 
-  error_ids=$(echo "$errors_json" | jq -r '.[].id // empty' 2>/dev/null || echo "")
+  error_ids=$(echo "$errors_json" | jq -r '[.[] | {id: .id, events: (.events // 0)}] | sort_by(-.events) | .[].id // empty' 2>/dev/null || echo "")
 
   if [ -z "$error_ids" ]; then
     log "  No open errors found."
