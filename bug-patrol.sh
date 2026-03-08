@@ -105,6 +105,8 @@ bugsnag_get() {
 
 project_count=0
 PIDS=()
+SESSIONS=()
+declare -A PROMPTS
 
 while IFS='|' read -r project_id repo_path base_branch; do
   # Skip comments and blank lines
@@ -265,7 +267,7 @@ PROMPT_EOF
       # Mark as seen BEFORE launching claude (prevents reprocessing on failure)
       echo "$error_id" >> "$SEEN_FILE"
 
-      # Create a worktree for this fix
+      # Create worktree sequentially (avoid parallel disk I/O storms)
       worktree_dir="$SCRIPT_DIR/worktrees/bp-$short_id"
       branch_name="bugfix/bp-$short_id"
 
@@ -273,47 +275,59 @@ PROMPT_EOF
       (
         cd "$repo_path"
         mkdir -p "$SCRIPT_DIR/worktrees"
-        git worktree add "$worktree_dir" -b "$branch_name" "$base_branch" 2>&1
+        ionice -c3 nice -n 19 git worktree add "$worktree_dir" -b "$branch_name" "$base_branch" 2>&1
       ) || {
         log "  ERROR: Failed to create worktree for $short_id, skipping."
         processed=$((processed + 1))
         continue
       }
 
-      log "  Launching Claude Code in worktree for: $error_class ($short_id)"
+      # Queue session for parallel launch after all worktrees are ready
+      SESSIONS+=("$worktree_dir|$repo_path|$short_id|$error_id")
+      PROMPTS["$short_id"]="$PROMPT"
 
-      # Run Claude Code in the worktree (background)
-      (
-        cd "$worktree_dir"
-        SESSION_LOG="$LOG_DIR/session-$short_id-$(date +%Y%m%d-%H%M%S).log"
-        log "  Session log: $SESSION_LOG"
-        claude -p "$PROMPT" --dangerously-skip-permissions 2>&1 | tee "$SESSION_LOG" >> "$LOG_FILE"
-        exit_code=$?
-
-        # Cleanup worktree after session
-        cd "$repo_path"
-        git worktree remove "$worktree_dir" --force 2>/dev/null || true
-
-        if [ $exit_code -ne 0 ]; then
-          log "  WARN: Claude session exited with non-zero status for $error_id"
-        fi
-        log "  Finished and cleaned up worktree for $short_id."
-      ) &
-
-      PIDS+=($!)
-      log "  Spawned background process (PID: ${PIDS[-1]}) for $short_id."
+      log "  Worktree ready for: $error_class ($short_id)"
     fi
 
     processed=$((processed + 1))
   done
 
-  log "  Dispatched $processed errors for project $project_id."
+  log "  Prepared $processed errors for project $project_id."
 
 done < "$PROJECTS_FILE"
 
-# Wait for all background Claude sessions to finish
-if [ ${#PIDS[@]} -gt 0 ]; then
-  log "Waiting for ${#PIDS[@]} background session(s) to complete..."
+# Launch all Claude sessions in parallel now that worktrees are created
+if [ ${#SESSIONS[@]} -gt 0 ]; then
+  log "Launching ${#SESSIONS[@]} Claude session(s) in parallel..."
+
+  for session_info in "${SESSIONS[@]}"; do
+    IFS='|' read -r worktree_dir repo_path short_id error_id <<< "$session_info"
+    session_prompt="${PROMPTS[$short_id]}"
+
+    log "  Starting session for $short_id in $worktree_dir"
+
+    (
+      cd "$worktree_dir"
+      SESSION_LOG="$LOG_DIR/session-$short_id-$(date +%Y%m%d-%H%M%S).log"
+      log "  Session log: $SESSION_LOG"
+      ionice -c3 nice -n 19 claude -p "$session_prompt" --dangerously-skip-permissions 2>&1 | tee "$SESSION_LOG" >> "$LOG_FILE"
+      exit_code=$?
+
+      # Cleanup worktree after session
+      cd "$repo_path"
+      git worktree remove "$worktree_dir" --force 2>/dev/null || true
+
+      if [ $exit_code -ne 0 ]; then
+        log "  WARN: Claude session exited with non-zero status for $error_id"
+      fi
+      log "  Finished and cleaned up worktree for $short_id."
+    ) &
+
+    PIDS+=($!)
+    log "  Spawned background process (PID: ${PIDS[-1]}) for $short_id."
+  done
+
+  log "Waiting for ${#PIDS[@]} session(s) to complete..."
   for pid in "${PIDS[@]}"; do
     wait "$pid" 2>/dev/null || true
   done
