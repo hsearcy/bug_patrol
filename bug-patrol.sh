@@ -191,47 +191,82 @@ while IFS='|' read -r project_id repo_path base_branch; do
 
     log "  NEW ERROR: [$severity] $error_class - $message (occurrences: $event_count, id: $short_id)"
 
-    # Fetch the latest event for stack trace (two-step: list events, then get full event)
-    log "  Fetching stack trace for $short_id..."
-    events_list=$(bugsnag_get "/projects/$project_id/errors/$error_id/events?per_page=1" || echo "")
-    event_id=$(echo "$events_list" | jq -r '.[0].id // empty' 2>/dev/null || echo "")
+    # Fetch multiple event examples for richer diagnosis context
+    log "  Fetching event examples for $short_id..."
+    events_list=$(bugsnag_get "/projects/$project_id/errors/$error_id/events?per_page=5" || echo "")
+    event_ids=$(echo "$events_list" | jq -r '.[].id // empty' 2>/dev/null || echo "")
 
-    stacktrace=""
-    if [ -n "$event_id" ]; then
-      full_event=$(bugsnag_get "/projects/$project_id/events/$event_id" || echo "")
-      if [ -n "$full_event" ] && [ "$full_event" != "null" ]; then
-        stacktrace=$(echo "$full_event" | jq -r '
+    event_examples=""
+    event_num=0
+    if [ -n "$event_ids" ]; then
+      for ev_id in $event_ids; do
+        event_num=$((event_num + 1))
+        full_event=$(bugsnag_get "/projects/$project_id/events/$ev_id" || echo "")
+
+        if [ -z "$full_event" ] || [ "$full_event" = "null" ]; then
+          continue
+        fi
+
+        # Extract stacktrace
+        ev_stacktrace=$(echo "$full_event" | jq -r '
           .exceptions[0].stacktrace
           | map("\(.file):\(.lineNumber // "?") in \(.method // "unknown")")
           | .[0:15]
           | join("\n")
         ' 2>/dev/null || echo "Stack trace unavailable")
-      fi
-    else
-      log "  WARN: Could not find event ID for error $short_id."
-    fi
 
-    if [ -z "$stacktrace" ]; then
-      stacktrace="Stack trace unavailable"
-      log "  WARN: No stack frames found."
+        # Extract request info
+        ev_request=$(echo "$full_event" | jq -r '
+          .request // {} |
+          "URL: \(.url // "N/A")\nHTTP Method: \(.httpMethod // "N/A")"
+        ' 2>/dev/null || echo "Request info unavailable")
+
+        # Extract event details / metaData
+        ev_metadata=$(echo "$full_event" | jq -r '
+          .metaData // {} | to_entries
+          | map("### \(.key)\n" + (.value | to_entries | map("  - \(.key): \(.value | tostring | .[0:200])") | join("\n")))
+          | join("\n")
+        ' 2>/dev/null || echo "No metadata")
+
+        # Extract context (page/action that triggered the error)
+        ev_context=$(echo "$full_event" | jq -r '.context // "N/A"' 2>/dev/null || echo "N/A")
+
+        event_examples+="
+---
+### Event Example $event_num
+**Context**: $ev_context
+
+**Request**:
+$ev_request
+
+**Stack Trace**:
+$ev_stacktrace
+
+**Event Details (metaData)**:
+$ev_metadata
+"
+      done
+      log "  Fetched $event_num event example(s)."
     else
-      frame_count=$(echo "$stacktrace" | wc -l | xargs)
-      log "  Stack trace: $frame_count frames."
+      log "  WARN: Could not find any events for error $short_id."
+      event_examples="No event examples available."
     fi
 
     # Build the prompt
     PROMPT=$(cat <<PROMPT_EOF
 You are investigating a production error reported by Bugsnag.
 
-## Error Details
+## Error Summary
 - **Error Class**: $error_class
 - **Message**: $message
 - **Severity**: $severity
-- **Occurrences**: $event_count
+- **Total Occurrences**: $event_count
 - **Bugsnag Error ID**: $error_id
 
-## Stack Trace (application frames)
-$stacktrace
+## Event Examples ($event_num samples from production)
+Look across all examples for patterns — different URLs, contexts, or metadata
+may reveal whether this is one root cause or multiple triggers.
+$event_examples
 
 ## Instructions
 You are already on branch bugfix/bp-$short_id (based off $base_branch) in an isolated worktree.
